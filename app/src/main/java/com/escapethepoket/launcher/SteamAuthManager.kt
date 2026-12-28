@@ -213,6 +213,8 @@ class SteamAuthManager(context: Context) {
 
     fun getAccessToken(): String = prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
 
+    fun getRefreshToken(): String = prefs.getString(KEY_REFRESH_TOKEN, "").orEmpty()
+
     fun getSteamId(): String = prefs.getString(KEY_STEAM_ID, "").orEmpty()
 
     suspend fun checkGameOwnership(
