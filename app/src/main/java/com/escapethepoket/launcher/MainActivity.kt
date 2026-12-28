@@ -88,6 +88,7 @@ private fun EscapeThePoketApp() {
     val scope = rememberCoroutineScope()
     val runtimeManager = remember { RuntimeManager(context) }
     val steamAuthManager = remember { SteamAuthManager(context) }
+    val steamContentDownloader = remember { SteamContentDownloader() }
 
     var options by remember { mutableStateOf(LaunchOptions()) }
     var selectedTab by remember { mutableStateOf(ConfigTab.ENGINE) }
@@ -100,6 +101,7 @@ private fun EscapeThePoketApp() {
     var authError by remember { mutableStateOf<String?>(null) }
     var showNotOwnedDialog by remember { mutableStateOf(false) }
     var showDownloadInfoDialog by remember { mutableStateOf(false) }
+    var depotSummaryText by remember { mutableStateOf("") }
     val freeStorageGb = remember(runtimeStatus) { runtimeManager.getFreeStorageGb() }
 
     val outputText = remember(options, selectedTab) {
@@ -124,7 +126,8 @@ private fun EscapeThePoketApp() {
                             if (hasEnoughSpace) "十分" else "容量不足の可能性あり"
                         ) +
                         "保存先:\n${runtimeManager.getGameDirPath()}\n\n" +
-                        "※Steam CDN からの直接ダウンロード（DepotDownloader/SteamKit）は次期アップデートで統合予定です。現在はこのフォルダへゲームデータを配置すると起動可能になります。"
+                        (if (depotSummaryText.isNotBlank()) "Steam CM 取得情報:\n$depotSummaryText\n\n" else "") +
+                        "※Steam CDN からの実チャンク取得・展開（DepotDownloader/SteamKit）を順次統合しています。"
                 )
             },
             confirmButton = {
@@ -478,19 +481,42 @@ private fun EscapeThePoketApp() {
                                 result.onSuccess { owned ->
                                     if (owned) {
                                         runtimeStatus = runtimeStatus.copy(
-                                            progress = 0.7f,
-                                            message = "所有を確認！ダウンロード領域と最適化設定を準備中..."
+                                            progress = 0.5f,
+                                            message = "所有を確認！Steam CM から Depot 情報を取得中..."
                                         )
                                         runtimeManager.prepareGameDownload(
                                             steamId = steamSession.steamId,
                                             accountName = steamSession.accountName,
                                             options = options
                                         )
-                                        runtimeManager.markRuntimeReady()
-                                        runtimeStatus = runtimeManager.getStatus().copy(
-                                            message = "所有確認済み・ダウンロード準備完了 (AppID: 1943950)"
+                                        val depotResult = steamContentDownloader.fetchAppDepotInfo(
+                                            appId = OptimizationGenerator.STEAM_APP_ID.toInt(),
+                                            username = steamSession.accountName,
+                                            refreshToken = steamAuthManager.getRefreshToken(),
+                                            targetDir = java.io.File(runtimeManager.getGameDirPath()),
+                                            onProgress = { progress, msg ->
+                                                runtimeStatus = runtimeStatus.copy(
+                                                    state = RuntimeStepState.INSTALLING,
+                                                    progress = progress,
+                                                    message = msg
+                                                )
+                                            }
                                         )
-                                        showDownloadInfoDialog = true
+                                        depotResult.onSuccess { info ->
+                                            depotSummaryText = info.summary
+                                            runtimeManager.markRuntimeReady()
+                                            runtimeStatus = runtimeManager.getStatus().copy(
+                                                message = "Depot 情報取得済み (BuildID: ${info.buildId})"
+                                            )
+                                            showDownloadInfoDialog = true
+                                        }.onFailure { err ->
+                                            runtimeManager.markRuntimeReady()
+                                            depotSummaryText = "CM 接続エラー: ${err.message}"
+                                            runtimeStatus = runtimeManager.getStatus().copy(
+                                                message = "所有確認済み（CM 取得でエラー）"
+                                            )
+                                            showDownloadInfoDialog = true
+                                        }
                                     } else {
                                         runtimeStatus = runtimeManager.getStatus()
                                         showNotOwnedDialog = true
