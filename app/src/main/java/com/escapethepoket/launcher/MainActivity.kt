@@ -99,6 +99,8 @@ private fun EscapeThePoketApp() {
     var showPassword by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var showNotOwnedDialog by remember { mutableStateOf(false) }
+    var showDownloadInfoDialog by remember { mutableStateOf(false) }
+    val freeStorageGb = remember(runtimeStatus) { runtimeManager.getFreeStorageGb() }
 
     val outputText = remember(options, selectedTab) {
         when (selectedTab) {
@@ -106,6 +108,45 @@ private fun EscapeThePoketApp() {
             ConfigTab.USER_SETTINGS -> OptimizationGenerator.generateGameUserSettingsIni(options)
             ConfigTab.LAUNCH -> OptimizationGenerator.generateLaunchScript(options)
         }
+    }
+
+    if (showDownloadInfoDialog) {
+        val hasEnoughSpace = freeStorageGb >= 26.0
+        AlertDialog(
+            onDismissRequest = { showDownloadInfoDialog = false },
+            title = { Text("ダウンロード準備（AppID: 1943950）") },
+            text = {
+                Text(
+                    "Steam ライブラリで『Escape the Backrooms』の所有を確認しました。\n\n" +
+                        "必要容量の目安: 約 25.5 GB\n" +
+                        "端末の空き容量: %.1f GB (%s)\n\n".format(
+                            freeStorageGb,
+                            if (hasEnoughSpace) "十分" else "容量不足の可能性あり"
+                        ) +
+                        "保存先:\n${runtimeManager.getGameDirPath()}\n\n" +
+                        "※Steam CDN からの直接ダウンロード（DepotDownloader/SteamKit）は次期アップデートで統合予定です。現在はこのフォルダへゲームデータを配置すると起動可能になります。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDownloadInfoDialog = false
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://store.steampowered.com/app/1943950/Escape_the_Backrooms/")
+                        )
+                        context.startActivity(intent)
+                    }
+                ) {
+                    Text("Steam ページを開く")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadInfoDialog = false }) {
+                    Text("閉じる")
+                }
+            }
+        )
     }
 
     if (showNotOwnedDialog) {
@@ -449,11 +490,7 @@ private fun EscapeThePoketApp() {
                                         runtimeStatus = runtimeManager.getStatus().copy(
                                             message = "所有確認済み・ダウンロード準備完了 (AppID: 1943950)"
                                         )
-                                        Toast.makeText(
-                                            context,
-                                            "所有を確認しました！ダウンロード準備を完了しました",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        showDownloadInfoDialog = true
                                     } else {
                                         runtimeStatus = runtimeManager.getStatus()
                                         showNotOwnedDialog = true

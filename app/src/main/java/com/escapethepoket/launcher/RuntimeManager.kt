@@ -1,6 +1,7 @@
 package com.escapethepoket.launcher
 
 import android.content.Context
+import android.os.StatFs
 import java.io.File
 
 enum class RuntimeStepState {
@@ -68,6 +69,22 @@ class RuntimeManager(private val context: Context) {
         steamDir.mkdirs()
         runtimeMarker.writeText("ready\n")
     }
+
+    fun getGameDirPath(): String = gameDir.absolutePath
+
+    fun getLaunchScriptPath(): String = File(baseDir, "launch.sh").absolutePath
+
+    fun getFreeStorageGb(): Double {
+        return try {
+            val stat = StatFs(context.filesDir.absolutePath)
+            val freeBytes = stat.availableBlocksLong * stat.blockSizeLong
+            freeBytes / (1024.0 * 1024.0 * 1024.0)
+        } catch (_: Exception) {
+            0.0
+        }
+    }
+
+    fun hasGameExecutable(): Boolean = File(gameDir, "Backrooms.exe").exists()
 
     fun isGameInstalledInSteam(): Boolean {
         val manifestFile = File(steamDir, "steamapps/appmanifest_${OptimizationGenerator.STEAM_APP_ID}.acf")
