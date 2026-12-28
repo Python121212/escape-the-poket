@@ -220,13 +220,24 @@ private fun EscapeThePoketApp() {
                             }
                             Button(
                                 onClick = {
-                                    val result = steamAuthManager.startLogin(usernameInput, passwordInput)
-                                    result.onSuccess { session ->
-                                        steamSession = session
-                                        passwordInput = ""
+                                    scope.launch {
                                         authError = null
-                                    }.onFailure { err ->
-                                        authError = err.message
+                                        steamSession = steamSession.copy(
+                                            state = SteamAuthState.CONNECTING,
+                                            statusMessage = "Steam サーバーに接続中..."
+                                        )
+                                        val result = steamAuthManager.startLogin(
+                                            usernameInput,
+                                            passwordInput
+                                        )
+                                        result.onSuccess { session ->
+                                            steamSession = session
+                                            passwordInput = ""
+                                            authError = null
+                                        }.onFailure { err ->
+                                            steamSession = SteamSession()
+                                            authError = err.message
+                                        }
                                     }
                                 }
                             ) {
@@ -235,22 +246,28 @@ private fun EscapeThePoketApp() {
                         }
                     }
 
+                    SteamAuthState.CONNECTING -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
                     SteamAuthState.AWAITING_STEAM_GUARD -> {
                         Text(
                             text = steamSession.pendingGuardHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFBDB69B)
                         )
-                        OutlinedTextField(
-                            value = guardCodeInput,
-                            onValueChange = {
-                                guardCodeInput = it
-                                authError = null
-                            },
-                            label = { Text("Steam ガードコード") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (steamSession.guardType == 2 || steamSession.guardType == 3) {
+                            OutlinedTextField(
+                                value = guardCodeInput,
+                                onValueChange = {
+                                    guardCodeInput = it
+                                    authError = null
+                                },
+                                label = { Text("Steam ガードコード") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -267,21 +284,24 @@ private fun EscapeThePoketApp() {
                             }
                             Button(
                                 onClick = {
-                                    val result = steamAuthManager.submitSteamGuard(
-                                        steamSession.accountName,
-                                        guardCodeInput
-                                    )
-                                    result.onSuccess { session ->
-                                        steamSession = session
-                                        guardCodeInput = ""
-                                        authError = null
-                                        Toast.makeText(
-                                            context,
-                                            "Steam にログインしました",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }.onFailure { err ->
-                                        authError = err.message
+                                    scope.launch {
+                                        val currentSession = steamSession
+                                        val result = steamAuthManager.submitSteamGuard(
+                                            currentSession,
+                                            guardCodeInput
+                                        )
+                                        result.onSuccess { session ->
+                                            steamSession = session
+                                            guardCodeInput = ""
+                                            authError = null
+                                            Toast.makeText(
+                                                context,
+                                                "Steam にログインしました",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }.onFailure { err ->
+                                            authError = err.message
+                                        }
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
