@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -17,22 +18,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +48,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private const val STEAM_STORE_URL = "https://store.steampowered.com/app/1943950/Escape_the_Backrooms/"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,8 +82,13 @@ private enum class ConfigTab(val label: String) {
 @Composable
 private fun EscapeThePoketApp() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val runtimeManager = remember { RuntimeManager(context) }
+
     var options by remember { mutableStateOf(LaunchOptions()) }
     var selectedTab by remember { mutableStateOf(ConfigTab.ENGINE) }
+    var runtimeStatus by remember { mutableStateOf(runtimeManager.getStatus()) }
+    var showNotOwnedDialog by remember { mutableStateOf(false) }
 
     val outputText = remember(options, selectedTab) {
         when (selectedTab) {
@@ -83,12 +98,42 @@ private fun EscapeThePoketApp() {
         }
     }
 
+    if (showNotOwnedDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotOwnedDialog = false },
+            title = { Text("Steam に見つかりません") },
+            text = {
+                Text(
+                    "Steam アカウント／ライブラリ内に『Escape the Backrooms』が見つかりませんでした。\n" +
+                        "ゲームをダウンロードして遊ぶには、Steam ストアで購入してください。"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showNotOwnedDialog = false
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(STEAM_STORE_URL))
+                        context.startActivity(intent)
+                    }
+                ) {
+                    Text("Steam で購入する")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotOwnedDialog = false }) {
+                    Text("閉じる")
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
@@ -98,10 +143,101 @@ private fun EscapeThePoketApp() {
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "Pixel 9a (Tensor G4 / Mali-G715 / 空き RAM 約4GB) 向け\nEscape the Backrooms (Steam) 最適化・起動設定ランチャー",
+            text = "Pixel 9a (Tensor G4 / Mali-G715 / 空き RAM 約4GB) 向け\nWinlator / GameHub / Termux 不要の単体ランチャー",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFFBDB69B)
         )
+
+        // Built-in standalone runtime & download section
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "内蔵ランタイム & Steam ダウンロード",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = runtimeStatus.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (runtimeStatus.state == RuntimeStepState.READY) {
+                        Color(0xFF8BE08B)
+                    } else {
+                        Color(0xFFBDB69B)
+                    }
+                )
+                if (runtimeStatus.state == RuntimeStepState.INSTALLING) {
+                    LinearProgressIndicator(
+                        progress = { runtimeStatus.progress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (runtimeStatus.state == RuntimeStepState.INSTALLING) return@Button
+                            scope.launch {
+                                runtimeStatus = runtimeStatus.copy(
+                                    state = RuntimeStepState.INSTALLING,
+                                    progress = 0.2f,
+                                    message = "アプリ内ランタイム領域を初期化中..."
+                                )
+                                delay(300)
+                                runtimeStatus = runtimeStatus.copy(
+                                    progress = 0.6f,
+                                    message = "Box64 / Wine / DXVK 最適化設定を適用中..."
+                                )
+                                runtimeManager.applyConfigs(options)
+                                delay(300)
+                                runtimeManager.markRuntimeReady()
+                                runtimeStatus = runtimeManager.getStatus()
+                                Toast.makeText(
+                                    context,
+                                    "内蔵ランタイムと設定を保存しました",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            if (runtimeStatus.state == RuntimeStepState.READY) {
+                                "設定を再適用"
+                            } else {
+                                "単体セットアップ"
+                            }
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (runtimeManager.isGameInstalledInSteam()) {
+                                Toast.makeText(
+                                    context,
+                                    "Steam ライブラリでゲームを確認しました",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                showNotOwnedDialog = true
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("ダウンロード")
+                    }
+                }
+            }
+        }
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -203,24 +339,20 @@ private fun EscapeThePoketApp() {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
-                onClick = {
-                    copyToClipboard(context, selectedTab.label, outputText)
-                },
+                onClick = { copyToClipboard(context, selectedTab.label, outputText) },
                 modifier = Modifier.weight(1f)
             ) {
                 Text("コピー")
             }
             OutlinedButton(
-                onClick = {
-                    shareText(context, selectedTab.label, outputText)
-                },
+                onClick = { shareText(context, selectedTab.label, outputText) },
                 modifier = Modifier.weight(1f)
             ) {
                 Text("共有")
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
