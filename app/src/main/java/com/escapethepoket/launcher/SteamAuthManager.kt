@@ -211,6 +211,51 @@ class SteamAuthManager(context: Context) {
         return SteamSession()
     }
 
+    fun getAccessToken(): String = prefs.getString(KEY_ACCESS_TOKEN, "").orEmpty()
+
+    fun getSteamId(): String = prefs.getString(KEY_STEAM_ID, "").orEmpty()
+
+    suspend fun checkGameOwnership(
+        appId: String = OptimizationGenerator.STEAM_APP_ID
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val accessToken = getAccessToken()
+        val steamId = getSteamId()
+        if (accessToken.isBlank() || steamId.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("Steam セッションが無効です。再ログインしてください。")
+            )
+        }
+        try {
+            val url = "$STEAM_API_BASE/IPlayerService/GetOwnedGames/v1/" +
+                "?access_token=${urlEncode(accessToken)}" +
+                "&steamid=${urlEncode(steamId)}" +
+                "&include_appinfo=true" +
+                "&include_played_free_games=true"
+            val resp = httpGet(url)
+            val responseObj = JSONObject(resp).optJSONObject("response")
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Steam ライブラリを取得できませんでした。")
+                )
+            val games = responseObj.optJSONArray("games")
+            if (games == null) {
+                // Profile or game details may be private
+                return@withContext Result.success(false)
+            }
+            val targetId = appId.toIntOrNull()
+            for (i in 0 until games.length()) {
+                val game = games.optJSONObject(i) ?: continue
+                if (game.optInt("appid", -1) == targetId) {
+                    return@withContext Result.success(true)
+                }
+            }
+            Result.success(false)
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException("ライブラリ確認エラー: ${e.message ?: "不明なエラー"}")
+            )
+        }
+    }
+
     private fun encryptPasswordRsa(
         password: String,
         modulusHex: String,

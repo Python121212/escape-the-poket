@@ -427,14 +427,45 @@ private fun EscapeThePoketApp() {
                                 ).show()
                                 return@OutlinedButton
                             }
-                            if (runtimeManager.isGameInstalledInSteam()) {
-                                Toast.makeText(
-                                    context,
-                                    "Steam ライブラリでゲームを確認しました",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            } else {
-                                showNotOwnedDialog = true
+                            scope.launch {
+                                runtimeStatus = runtimeStatus.copy(
+                                    state = RuntimeStepState.INSTALLING,
+                                    progress = 0.25f,
+                                    message = "Steam ライブラリで所有状況を確認中..."
+                                )
+                                val result = steamAuthManager.checkGameOwnership()
+                                result.onSuccess { owned ->
+                                    if (owned) {
+                                        runtimeStatus = runtimeStatus.copy(
+                                            progress = 0.7f,
+                                            message = "所有を確認！ダウンロード領域と最適化設定を準備中..."
+                                        )
+                                        runtimeManager.prepareGameDownload(
+                                            steamId = steamSession.steamId,
+                                            accountName = steamSession.accountName,
+                                            options = options
+                                        )
+                                        runtimeManager.markRuntimeReady()
+                                        runtimeStatus = runtimeManager.getStatus().copy(
+                                            message = "所有確認済み・ダウンロード準備完了 (AppID: 1943950)"
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            "所有を確認しました！ダウンロード準備を完了しました",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        runtimeStatus = runtimeManager.getStatus()
+                                        showNotOwnedDialog = true
+                                    }
+                                }.onFailure { err ->
+                                    runtimeStatus = runtimeManager.getStatus()
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "所有状況の確認に失敗しました",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)

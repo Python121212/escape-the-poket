@@ -74,4 +74,29 @@ class RuntimeManager(private val context: Context) {
         val exeFile = File(gameDir, "Backrooms.exe")
         return manifestFile.exists() || exeFile.exists()
     }
+
+    fun prepareGameDownload(steamId: String, accountName: String, options: LaunchOptions): File {
+        val steamAppsDir = File(steamDir, "steamapps")
+        steamAppsDir.mkdirs()
+        gameDir.mkdirs()
+        applyConfigs(options)
+
+        val manifestFile = File(steamAppsDir, "appmanifest_${OptimizationGenerator.STEAM_APP_ID}.acf")
+        manifestFile.writeText(
+            """
+            "AppState"
+            {
+                "appid"         "${OptimizationGenerator.STEAM_APP_ID}"
+                "Universe"      "1"
+                "name"          "Escape the Backrooms"
+                "StateFlags"    "1026"
+                "installdir"    "EscapeTheBackrooms"
+                "LastOwner"     "$steamId"
+                "UpdateResult"  "0"
+                "AccountName"   "$accountName"
+            }
+            """.trimIndent() + "\n"
+        )
+        return manifestFile
+    }
 }
