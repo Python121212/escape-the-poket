@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +47,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -84,10 +87,17 @@ private fun EscapeThePoketApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val runtimeManager = remember { RuntimeManager(context) }
+    val steamAuthManager = remember { SteamAuthManager(context) }
 
     var options by remember { mutableStateOf(LaunchOptions()) }
     var selectedTab by remember { mutableStateOf(ConfigTab.ENGINE) }
     var runtimeStatus by remember { mutableStateOf(runtimeManager.getStatus()) }
+    var steamSession by remember { mutableStateOf(steamAuthManager.loadSession()) }
+    var usernameInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var guardCodeInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
     var showNotOwnedDialog by remember { mutableStateOf(false) }
 
     val outputText = remember(options, selectedTab) {
@@ -147,6 +157,174 @@ private fun EscapeThePoketApp() {
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFFBDB69B)
         )
+
+        // Steam account login card (username / password + Steam Guard)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Steam アカウントログイン",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = steamSession.statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (steamSession.state == SteamAuthState.LOGGED_IN) {
+                        Color(0xFF8BE08B)
+                    } else {
+                        Color(0xFFBDB69B)
+                    }
+                )
+
+                when (steamSession.state) {
+                    SteamAuthState.LOGGED_OUT -> {
+                        OutlinedTextField(
+                            value = usernameInput,
+                            onValueChange = {
+                                usernameInput = it
+                                authError = null
+                            },
+                            label = { Text("Steam ユーザー名") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = {
+                                passwordInput = it
+                                authError = null
+                            },
+                            label = { Text("パスワード") },
+                            singleLine = true,
+                            visualTransformation = if (showPassword) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { showPassword = !showPassword }) {
+                                Text(if (showPassword) "パスワードを隠す" else "パスワードを表示")
+                            }
+                            Button(
+                                onClick = {
+                                    val result = steamAuthManager.startLogin(usernameInput, passwordInput)
+                                    result.onSuccess { session ->
+                                        steamSession = session
+                                        passwordInput = ""
+                                        authError = null
+                                    }.onFailure { err ->
+                                        authError = err.message
+                                    }
+                                }
+                            ) {
+                                Text("ログイン")
+                            }
+                        }
+                    }
+
+                    SteamAuthState.AWAITING_STEAM_GUARD -> {
+                        Text(
+                            text = steamSession.pendingGuardHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFBDB69B)
+                        )
+                        OutlinedTextField(
+                            value = guardCodeInput,
+                            onValueChange = {
+                                guardCodeInput = it
+                                authError = null
+                            },
+                            label = { Text("Steam ガードコード") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    steamSession = steamAuthManager.logout()
+                                    guardCodeInput = ""
+                                    authError = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("キャンセル")
+                            }
+                            Button(
+                                onClick = {
+                                    val result = steamAuthManager.submitSteamGuard(
+                                        steamSession.accountName,
+                                        guardCodeInput
+                                    )
+                                    result.onSuccess { session ->
+                                        steamSession = session
+                                        guardCodeInput = ""
+                                        authError = null
+                                        Toast.makeText(
+                                            context,
+                                            "Steam にログインしました",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }.onFailure { err ->
+                                        authError = err.message
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("認証する")
+                            }
+                        }
+                    }
+
+                    SteamAuthState.LOGGED_IN -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "アカウント連携中: ${steamSession.accountName}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    steamSession = steamAuthManager.logout()
+                                    usernameInput = ""
+                                    passwordInput = ""
+                                    guardCodeInput = ""
+                                    authError = null
+                                }
+                            ) {
+                                Text("ログアウト")
+                            }
+                        }
+                    }
+                }
+
+                authError?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFF8A80)
+                    )
+                }
+            }
+        }
 
         // Built-in standalone runtime & download section
         Card(
@@ -221,6 +399,14 @@ private fun EscapeThePoketApp() {
 
                     OutlinedButton(
                         onClick = {
+                            if (steamSession.state != SteamAuthState.LOGGED_IN) {
+                                Toast.makeText(
+                                    context,
+                                    "先に Steam アカウントへログインしてください",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@OutlinedButton
+                            }
                             if (runtimeManager.isGameInstalledInSteam()) {
                                 Toast.makeText(
                                     context,
