@@ -43,6 +43,25 @@ sealed interface DownloadState {
     ) : DownloadState
 }
 
+/** Persists the user's [DownloadSpeed] selection; read by the service at download start. */
+object DownloadSpeedSetting {
+    private const val PREFS_NAME = "download_prefs"
+    private const val KEY_SPEED = "speed"
+
+    fun load(context: Context): DownloadSpeed =
+        DownloadSpeed.fromName(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_SPEED, null)
+        )
+
+    fun save(context: Context, speed: DownloadSpeed) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SPEED, speed.name)
+            .apply()
+    }
+}
+
 /**
  * Foreground service that downloads the game depot in the background.
  *
@@ -104,6 +123,7 @@ class DownloadService : Service() {
                 username = authManager.loadSession().accountName,
                 refreshToken = authManager.getRefreshToken(),
                 targetDir = File(runtimeManager.getGameDirPath()),
+                maxParallelChunks = DownloadSpeedSetting.load(appContext).parallelChunks,
                 onProgress = { progress, message -> onDownloadProgress(progress, message) }
             )
             result.onSuccess { info ->

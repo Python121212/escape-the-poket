@@ -111,6 +111,7 @@ private fun EscapeThePoketApp() {
     var showDownloadInfoDialog by remember { mutableStateOf(false) }
     var depotSummaryText by remember { mutableStateOf("") }
     val downloadState by DownloadService.state.collectAsState()
+    var downloadSpeed by remember { mutableStateOf(DownloadSpeedSetting.load(context)) }
     var handledFinishedAtMs by remember { mutableStateOf(0L) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -629,6 +630,39 @@ private fun EscapeThePoketApp() {
                 }
                 Text(
                     text = options.preset.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFBDB69B)
+                )
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "ダウンロード速度",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                DownloadSpeed.entries.forEach { speed ->
+                    FilterChip(
+                        selected = downloadSpeed == speed,
+                        onClick = {
+                            downloadSpeed = speed
+                            DownloadSpeedSetting.save(context, speed)
+                        },
+                        label = { Text(speed.label) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    text = downloadSpeed.description,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFBDB69B)
                 )

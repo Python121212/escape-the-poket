@@ -264,6 +264,7 @@ class SteamContentDownloader(
         username: String,
         refreshToken: String,
         targetDir: File,
+        maxParallelChunks: Int = 2,
         onProgress: (Float, String) -> Unit
     ): Result<DepotDownloadResult> = withContext(Dispatchers.IO) {
         if (username.isBlank() || refreshToken.isBlank()) {
@@ -724,10 +725,11 @@ class SteamContentDownloader(
                 )
             }
 
-            // At most two chunks in flight: each chunk holds compressed +
-            // decompressed buffers (up to ~8MB apiece), so higher parallelism
-            // OOMs the heap on large chunks and heats the SoC (battery drain).
-            val semaphore = Semaphore(2)
+            // Chunks in flight come from the user's DownloadSpeed setting
+            // (超高速=4 / 高速=3 / 普通=2 / おそい=1). Each in-flight chunk holds
+            // compressed + decompressed buffers (up to ~8MB apiece), so more
+            // parallelism trades heap headroom and battery for speed.
+            val semaphore = Semaphore(maxParallelChunks.coerceIn(1, 8))
             val canonicalTargetDir = targetDir.canonicalPath
             var grandFilesCompleted = 0
 

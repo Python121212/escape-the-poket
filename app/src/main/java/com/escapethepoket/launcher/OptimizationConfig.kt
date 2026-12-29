@@ -42,6 +42,44 @@ enum class PerformancePreset(
     )
 }
 
+/**
+ * User-selectable depot download speed, mapped to how many chunks are
+ * downloaded/decrypted/decompressed in parallel. More parallelism is
+ * faster but uses more heap (each in-flight chunk holds compressed +
+ * decompressed buffers) and drains more battery.
+ */
+enum class DownloadSpeed(
+    val label: String,
+    val description: String,
+    val parallelChunks: Int
+) {
+    ULTRA_FAST(
+        label = "超高速",
+        description = "同時ダウンロード4件で最速。メモリ使用量が最も増えます（大きなチャンクでメモリ不足になる場合は「高速」へ）。",
+        parallelChunks = 4
+    ),
+    FAST(
+        label = "高速",
+        description = "同時ダウンロード3件。速度とメモリ消費のバランス型。",
+        parallelChunks = 3
+    ),
+    NORMAL(
+        label = "普通",
+        description = "同時ダウンロード2件（推奨）。安定性重視のデフォルト設定。",
+        parallelChunks = 2
+    ),
+    SLOW(
+        label = "おそい",
+        description = "同時ダウンロード1件。発熱とバッテリー消費を最小限に抑えます。",
+        parallelChunks = 1
+    );
+
+    companion object {
+        fun fromName(name: String?): DownloadSpeed =
+            entries.firstOrNull { it.name == name } ?: NORMAL
+    }
+}
+
 data class LaunchOptions(
     val preset: PerformancePreset = PerformancePreset.ULTRA_LOW_60,
     val steamMultiplayer: Boolean = true,
