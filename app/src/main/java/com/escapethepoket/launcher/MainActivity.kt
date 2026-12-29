@@ -51,6 +51,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -88,7 +90,7 @@ private fun EscapeThePoketApp() {
     val scope = rememberCoroutineScope()
     val runtimeManager = remember { RuntimeManager(context) }
     val steamAuthManager = remember { SteamAuthManager(context) }
-    val steamContentDownloader = remember { SteamContentDownloader() }
+    val steamContentDownloader = remember { SteamContentDownloader(context.applicationContext) }
 
     var options by remember { mutableStateOf(LaunchOptions()) }
     var selectedTab by remember { mutableStateOf(ConfigTab.ENGINE) }
