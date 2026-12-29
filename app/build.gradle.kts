@@ -27,8 +27,8 @@ android {
         applicationId = "com.escapethepoket.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.10.3"
+        versionCode = 14
+        versionName = "0.10.4"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
@@ -114,7 +114,7 @@ dependencies {
     // (org.spongycastle.jce.provider.BouncyCastleProvider) and falls back to the platform
     // Bouncy Castle, whose registration fails on some Android versions. Bundling Spongy
     // Castle makes manifest filename decryption / chunk decryption work on Android.
-    implementation("com.madgag.spongycastle:prov:1.58.0.1")
+    implementation("com.madgag.spongycastle:prov:1.58.0.0")
     implementation("org.tukaani:xz:1.11")
     implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
 }
