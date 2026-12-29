@@ -724,7 +724,10 @@ class SteamContentDownloader(
                 )
             }
 
-            val semaphore = Semaphore(4)
+            // At most two chunks in flight: each chunk holds compressed +
+            // decompressed buffers (up to ~8MB apiece), so higher parallelism
+            // OOMs the heap on large chunks and heats the SoC (battery drain).
+            val semaphore = Semaphore(2)
             val canonicalTargetDir = targetDir.canonicalPath
             var grandFilesCompleted = 0
 
