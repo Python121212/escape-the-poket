@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -386,12 +387,58 @@ class SteamContentDownloader(
                     IllegalStateException("Steam CDN サーバーを取得できませんでした。")
                 )
             }
+            fun hostOf(server: Server): String = server.host ?: server.vHost ?: ""
+
+            // Deduplicate CDN entries that point at the same host. Some SteamPipe
+            // hosts (e.g. "alibaba.cdn.steampipe.steamcontent.com") no longer
+            // resolve in DNS; without dedupe + blacklisting they waste retries.
+            val dedupedServers = servers
+                .filter { hostOf(it).isNotBlank() }
+                .distinctBy { hostOf(it) }
+            if (dedupedServers.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalStateException("利用可能な Steam CDN サーバーがありませんでした。")
+                )
+            }
+
+            // Hosts that failed DNS resolution are avoided for the rest of this
+            // session; hosts that already served a request are preferred.
+            val badHosts = ConcurrentHashMap.newKeySet<String>()
+            val goodHosts = ConcurrentHashMap.newKeySet<String>()
+
+            fun markBadHost(server: Server) {
+                val h = hostOf(server)
+                if (h.isNotBlank()) badHosts.add(h)
+            }
+
+            fun markGoodHost(server: Server) {
+                val h = hostOf(server)
+                if (h.isNotBlank()) goodHosts.add(h)
+            }
+
+            fun isDnsFailure(e: Throwable): Boolean {
+                var t: Throwable? = e
+                while (t != null) {
+                    if (t is UnknownHostException) return true
+                    t = t.cause
+                }
+                return false
+            }
+
             val serverIndex = AtomicInteger(0)
             fun nextServer(): Server {
+                val good = dedupedServers.filter { hostOf(it) in goodHosts }
+                val pool = when {
+                    good.isNotEmpty() -> good
+                    else -> dedupedServers.filter { hostOf(it) !in badHosts }
+                        .ifEmpty { dedupedServers }
+                }
                 val idx = serverIndex.getAndIncrement()
-                return servers[((idx % servers.size) + servers.size) % servers.size]
+                return pool[((idx % pool.size) + pool.size) % pool.size]
             }
-            fun hostOf(server: Server): String = server.host ?: server.vHost ?: ""
+
+            // Chunk retry budget: enough attempts to walk past dead CDN hosts.
+            val chunkMaxTries = maxOf(12, dedupedServers.size * 2)
 
             val authTokenCache = ConcurrentHashMap<Pair<Int, String>, String>()
             suspend fun fetchCdnAuthToken(depotId: Int, server: Server): String? {
@@ -422,12 +469,12 @@ class SteamContentDownloader(
                 val client = cdnClient ?: return null
                 var lastError: Throwable? = null
                 var attempts = 0
-                while (attempts < 10) {
+                while (attempts < maxOf(10, dedupedServers.size)) {
                     ensureActive()
                     val server = nextServer()
                     var token = authTokenCache[target.depotId to hostOf(server)]
                     try {
-                        return client.downloadManifest(
+                        val manifest = client.downloadManifest(
                             depotId = target.depotId,
                             manifestId = target.manifestId,
                             manifestRequestCode = manifestRequestCode.toULong(),
@@ -436,15 +483,18 @@ class SteamContentDownloader(
                             proxyServer = proxyServer,
                             cdnAuthToken = token
                         )
+                        markGoodHost(server)
+                        return manifest
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: SteamKitWebRequestException) {
                         lastError = e
+                        if (isDnsFailure(e)) markBadHost(server)
                         if (e.statusCode == 403 && token == null) {
                             token = fetchCdnAuthToken(target.depotId, server)
                             if (token != null) {
                                 try {
-                                    return client.downloadManifest(
+                                    val manifest = client.downloadManifest(
                                         depotId = target.depotId,
                                         manifestId = target.manifestId,
                                         manifestRequestCode = manifestRequestCode.toULong(),
@@ -453,15 +503,19 @@ class SteamContentDownloader(
                                         proxyServer = proxyServer,
                                         cdnAuthToken = token
                                     )
+                                    markGoodHost(server)
+                                    return manifest
                                 } catch (e2: CancellationException) {
                                     throw e2
                                 } catch (e2: Throwable) {
                                     lastError = e2
+                                    if (isDnsFailure(e2)) markBadHost(server)
                                 }
                             }
                         }
                     } catch (e: Throwable) {
                         lastError = e
+                        if (isDnsFailure(e)) markBadHost(server)
                     }
                     attempts++
                 }
@@ -726,7 +780,7 @@ class SteamContentDownloader(
                                             var downloadedBytes = 0
                                             var chunkError: Throwable? = null
                                             var tries = 0
-                                            while (downloadedBytes <= 0 && tries < 8) {
+                                            while (downloadedBytes <= 0 && tries < chunkMaxTries) {
                                                 ensureActive()
                                                 val server = nextServer()
                                                 var token = authTokenCache[target.depotId to hostOf(server)]
@@ -740,10 +794,12 @@ class SteamContentDownloader(
                                                         proxyServer = proxyServer,
                                                         cdnAuthToken = token
                                                     )
+                                                    markGoodHost(server)
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: SteamKitWebRequestException) {
                                                     chunkError = e
+                                                    if (isDnsFailure(e)) markBadHost(server)
                                                     if (e.statusCode == 403 && token == null) {
                                                         token = fetchCdnAuthToken(target.depotId, server)
                                                         if (token != null) {
@@ -757,15 +813,18 @@ class SteamContentDownloader(
                                                                     proxyServer = proxyServer,
                                                                     cdnAuthToken = token
                                                                 )
+                                                                markGoodHost(server)
                                                             } catch (e2: CancellationException) {
                                                                 throw e2
                                                             } catch (e2: Throwable) {
                                                                 chunkError = e2
+                                                                if (isDnsFailure(e2)) markBadHost(server)
                                                             }
                                                         }
                                                     }
                                                 } catch (e: Throwable) {
                                                     chunkError = e
+                                                    if (isDnsFailure(e)) markBadHost(server)
                                                 }
                                                 tries++
                                             }
