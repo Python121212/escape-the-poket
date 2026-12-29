@@ -27,8 +27,8 @@ android {
         applicationId = "com.escapethepoket.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.11.1"
+        versionCode = 18
+        versionName = "0.11.2"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
