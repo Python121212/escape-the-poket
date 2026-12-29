@@ -30,7 +30,8 @@ Google Pixel 9a（Tensor G4 / Mali-G715 / 実質空き RAM 約 4GB）で、Steam
 - バージョン付きリリース: アプリの `versionName` と同名のタグ（例: `v0.9.0`）で GitHub Release を作成し、APK アセット（`escape-the-poket-release.apk`）を必ず追加します。
 
 ### 変更履歴
-- **0.10.4** (`versionCode = 14`): 0.10.3 の Spongy Castle 依存座標のバージョン誤記を修正（正しくは `1.58.0.0`）。内容は 0.10.3 と同じ。
+- **0.10.5** (`versionCode = 15`): Steam CDN の死んでいるホスト（DNS 解決できない `alibaba.cdn.steampipe.steamcontent.com` 等）でダウンロードが止まる問題を修正。サーバーをホスト単位で重複排除し、DNS 失敗したホストをセッション内ブラックリストでスキップ、成功したホストを優先使用するよう変更。チャンクのリトライ回数もサーバー数に応じて増加。※0.10.4 は CDN ホスト解決失敗でダウンロードが止まる問題があったため 0.10.5 で修正。
+- **0.10.4** (`versionCode = 14`): 0.10.3 の Spongy Castle 依存座標のバージョン誤記を修正（正しくは `1.58.0.0`）。内容は 0.10.3 と同じ。CryptoHelper の初期化失敗は解消し、Manifest 取得とチャンクダウンロード開始まで確認。
 - **0.10.3** (`versionCode = 13`): Manifest 復号時の `CryptoHelper` 初期化失敗（NoClassDefFoundError）を修正。Android 向けの暗号化プロバイダとして Spongy Castle（`com.madgag.spongycastle:prov:1.58.0.1`）を同梱し、JavaSteam が優先的に読み込むようにした。エラーの原因チェーン全体をダイアログ表示するよう改善。※座標のバージョン誤記でビルドが失敗したため未リリース。
 - **0.10.2** (`versionCode = 12`): ダウンロード開始後にアプリがクラッシュする問題を修正。Zstd ネイティブの事前セルフテスト、ダウンロード処理全体の `Throwable` 捕捉（`Error` 系でも落ちずにダイアログ表示）、エラー詳細の `download_error.txt` 保存、コールバックポンプの耐障害性向上。
 - **0.10.1** (`versionCode = 11`): Steam CDN からの Depot 実ダウンロードを実装（Manifest 取得、チャンクの復号・Zstd 展開・書き込み、SHA-1/Adler32 検証、再実行時のレジューム、キャンセル、WakeLock）。Zstd ネイティブは Android 向け AAR 版（`zstd-jni:1.5.7-12@aar`）に切り替え。※0.10.0 はビルドエラー（import 漏れ）のため未リリース。※0.10.1 はダウンロード中にクラッシュする問題があったため 0.10.2 で修正。※0.10.2 は CryptoHelper 初期化失敗で Manifest 取得ができなかったため 0.10.3 で修正。
