@@ -129,8 +129,8 @@ private fun EscapeThePoketApp() {
                             if (hasEnoughSpace) "十分" else "容量不足の可能性あり"
                         ) +
                         "保存先:\n${runtimeManager.getGameDirPath()}\n\n" +
-                        (if (depotSummaryText.isNotBlank()) "Steam CM 取得情報:\n$depotSummaryText\n\n" else "") +
-                        "※Steam CDN からの実チャンク取得・展開（DepotDownloader/SteamKit）を順次統合しています。"
+                        (if (depotSummaryText.isNotBlank()) "取得・ダウンロード情報:\n$depotSummaryText\n\n" else "") +
+                        "※ダウンロード中はアプリを開いたままにしてください。途中で中断しても、再実行すると検証して不足分だけ再開します。"
                 )
             },
             confirmButton = {

@@ -27,8 +27,8 @@ android {
         applicationId = "com.escapethepoket.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.10.2"
+        versionCode = 13
+        versionName = "0.10.3"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
@@ -110,6 +110,11 @@ dependencies {
     // the plain jar's natives are never packaged into lib/. 1.5.6-9 had no AAR (that was a build
     // failure cause); 1.5.7-12 ships an AAR without a minimum compileSdk constraint.
     implementation("in.dragonbra:javasteam:1.8.0")
+    // JavaSteam's CryptoHelper on Android first looks for this Spongy Castle provider
+    // (org.spongycastle.jce.provider.BouncyCastleProvider) and falls back to the platform
+    // Bouncy Castle, whose registration fails on some Android versions. Bundling Spongy
+    // Castle makes manifest filename decryption / chunk decryption work on Android.
+    implementation("com.madgag.spongycastle:prov:1.58.0.1")
     implementation("org.tukaani:xz:1.11")
     implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
 }

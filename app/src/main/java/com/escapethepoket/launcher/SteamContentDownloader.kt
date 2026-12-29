@@ -75,11 +75,19 @@ private data class DepotTarget(
 private fun formatMb(bytes: Long): String = "%.1f MB".format(bytes / 1024.0 / 1024.0)
 
 private fun describeThrowable(t: Throwable): String {
-    val cause = t.cause
-    return if (cause != null && cause !== t) {
-        "${t.javaClass.simpleName}: ${t.message} (cause: ${cause.javaClass.simpleName}: ${cause.message})"
-    } else {
-        "${t.javaClass.simpleName}: ${t.message}"
+    // Walk the whole cause chain so the root cause (e.g. the SecurityException
+    // wrapped inside an ExceptionInInitializerError) is visible in the UI dialog.
+    return buildString {
+        var current: Throwable? = t
+        var depth = 0
+        while (current != null && depth < 10) {
+            if (depth > 0) append(" <- ")
+            append(current.javaClass.simpleName)
+            append(": ")
+            append(current.message ?: "null")
+            current = current.cause
+            depth++
+        }
     }
 }
 
