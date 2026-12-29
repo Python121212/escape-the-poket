@@ -2,6 +2,7 @@ package com.escapethepoket.launcher
 
 import android.content.Context
 import android.os.PowerManager
+import com.github.luben.zstd.Zstd
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.cdn.Client as CdnClient
 import `in`.dragonbra.javasteam.steam.cdn.DepotChunk
@@ -28,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -71,6 +73,51 @@ private data class DepotTarget(
 )
 
 private fun formatMb(bytes: Long): String = "%.1f MB".format(bytes / 1024.0 / 1024.0)
+
+private fun describeThrowable(t: Throwable): String {
+    val cause = t.cause
+    return if (cause != null && cause !== t) {
+        "${t.javaClass.simpleName}: ${t.message} (cause: ${cause.javaClass.simpleName}: ${cause.message})"
+    } else {
+        "${t.javaClass.simpleName}: ${t.message}"
+    }
+}
+
+private fun writeDownloadErrorLog(targetDir: File, t: Throwable) {
+    try {
+        targetDir.mkdirs()
+        File(targetDir, "download_error.txt").writeText(
+            buildString {
+                appendLine("Escape the Poket - download error")
+                appendLine(describeThrowable(t))
+                appendLine()
+                appendLine(t.stackTraceToString())
+            }
+        )
+    } catch (_: Throwable) {
+    }
+}
+
+/**
+ * Verifies that the bundled Zstd native library can actually be loaded and used
+ * on this device before starting a multi-gigabyte download. Returns an error
+ * description, or null when Zstd works.
+ */
+private fun selfTestZstd(): String? {
+    return try {
+        val payload = "EscapeThePoketZstdSelfTest".toByteArray(Charsets.UTF_8)
+        val compressed = Zstd.compress(payload)
+        val decompressed = ByteArray(payload.size)
+        val read = Zstd.decompress(decompressed, compressed)
+        if (read == payload.size.toLong() && decompressed.contentEquals(payload)) {
+            null
+        } else {
+            "Zstd self-test mismatch (read=$read, expected=${payload.size})"
+        }
+    } catch (t: Throwable) {
+        "Zstd native load/test failed: ${describeThrowable(t)}"
+    }
+}
 
 class SteamContentDownloader(
     private val context: Context? = null
@@ -239,8 +286,8 @@ class SteamContentDownloader(
                         shouldRememberPassword = true
                     )
                 )
-            } catch (e: Exception) {
-                logonError.set(e.message ?: "Steam CM ログオン要求に失敗しました")
+            } catch (e: Throwable) {
+                logonError.set(describeThrowable(e))
                 if (!logonDeferred.isCompleted) logonDeferred.complete(false)
             }
         }
@@ -277,12 +324,26 @@ class SteamContentDownloader(
 
         try {
             targetDir.mkdirs()
+
+            // Fail fast (without crashing the app) if the Zstd native library
+            // cannot be loaded on this device; depot chunks cannot be decoded without it.
+            val zstdError = selfTestZstd()
+            if (zstdError != null) {
+                val failure = IllegalStateException(zstdError)
+                writeDownloadErrorLog(targetDir, failure)
+                return@withContext Result.failure(failure)
+            }
+
             onProgress(0.05f, "Steam CM サーバーへ接続中...")
             cdnClient = CdnClient(steamClient)
             steamClient.connect()
-            pumpJob = launch {
-                while (pumpRunning.get() && isActive) {
-                    manager.runWaitCallbacks(200L)
+            pumpJob = launch(SupervisorJob()) {
+                try {
+                    while (pumpRunning.get() && isActive) {
+                        manager.runWaitCallbacks(200L)
+                    }
+                } catch (_: Throwable) {
+                    pumpRunning.set(false)
                 }
             }
 
@@ -351,7 +412,7 @@ class SteamContentDownloader(
                 manifestRequestCode: Long
             ): DepotManifest? {
                 val client = cdnClient ?: return null
-                var lastError: Exception? = null
+                var lastError: Throwable? = null
                 var attempts = 0
                 while (attempts < 10) {
                     ensureActive()
@@ -386,18 +447,18 @@ class SteamContentDownloader(
                                     )
                                 } catch (e2: CancellationException) {
                                     throw e2
-                                } catch (e2: Exception) {
+                                } catch (e2: Throwable) {
                                     lastError = e2
                                 }
                             }
                         }
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         lastError = e
                     }
                     attempts++
                 }
                 throw IllegalStateException(
-                    "Manifest 取得失敗 (Depot ${target.depotId}): ${lastError?.message ?: "不明なエラー"}"
+                    "Manifest 取得失敗 (Depot ${target.depotId}): ${lastError?.let { describeThrowable(it) } ?: "不明なエラー"}"
                 )
             }
 
@@ -655,7 +716,7 @@ class SteamContentDownloader(
                                             ensureActive()
                                             val encrypted = ByteArray(chunk.compressedLength)
                                             var downloadedBytes = 0
-                                            var chunkError: Exception? = null
+                                            var chunkError: Throwable? = null
                                             var tries = 0
                                             while (downloadedBytes <= 0 && tries < 8) {
                                                 ensureActive()
@@ -690,24 +751,36 @@ class SteamContentDownloader(
                                                                 )
                                                             } catch (e2: CancellationException) {
                                                                 throw e2
-                                                            } catch (e2: Exception) {
+                                                            } catch (e2: Throwable) {
                                                                 chunkError = e2
                                                             }
                                                         }
                                                     }
-                                                } catch (e: Exception) {
+                                                } catch (e: Throwable) {
                                                     chunkError = e
                                                 }
                                                 tries++
                                             }
                                             if (downloadedBytes <= 0) {
                                                 throw IllegalStateException(
-                                                    "チャンク取得失敗 (Depot ${target.depotId} / $rel): ${chunkError?.message ?: "不明なエラー"}"
+                                                    "チャンク取得失敗 (Depot ${target.depotId} / $rel): ${chunkError?.let { describeThrowable(it) } ?: "不明なエラー"}"
                                                 )
                                             }
 
                                             val decompressed = ByteArray(chunk.uncompressedLength)
-                                            val written = DepotChunk.process(chunk, encrypted, decompressed, depotKey)
+                                            val written = try {
+                                                DepotChunk.process(chunk, encrypted, decompressed, depotKey)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Throwable) {
+                                                // DepotChunk.process can surface LinkageErrors
+                                                // (e.g. Zstd native load failures) which are not
+                                                // Exceptions; convert them so the app does not crash.
+                                                throw IllegalStateException(
+                                                    "チャンク展開エラー (Depot ${target.depotId} / $rel): ${describeThrowable(e)}",
+                                                    e
+                                                )
+                                            }
                                             synchronized(writeLock) {
                                                 raf.seek(chunk.offset)
                                                 raf.write(decompressed, 0, written)
@@ -784,26 +857,29 @@ class SteamContentDownloader(
             )
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Catch Throwable (not just Exception) so LinkageErrors from native
+            // library loading etc. are reported in the UI instead of crashing.
+            writeDownloadErrorLog(targetDir, e)
             Result.failure(
-                IllegalStateException("Depot ダウンロードエラー: ${e.message ?: "不明なエラー"}")
+                IllegalStateException("Depot ダウンロードエラー: ${describeThrowable(e)}")
             )
         } finally {
             pumpRunning.set(false)
             pumpJob?.cancel()
             try {
                 cdnClient?.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 steamClient.disconnect()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             try {
                 if (wakeLock?.isHeld == true) {
                     wakeLock.release()
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }
