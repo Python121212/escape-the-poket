@@ -25,3 +25,10 @@ Google Pixel 9a（Tensor G4 / Mali-G715 / 実質空き RAM 約 4GB）で、Steam
 
 ## リリース（GitHub Actions）
 `main` ブランチへのプッシュまたは手動実行で `.github/workflows/android-release.yml` が動作し、署名済み APK をビルドして GitHub Release にアップロードします。
+
+- ローリングリリース: `v0.1.0-latest`（常に最新のビルドを `--clobber` で更新）
+- バージョン付きリリース: アプリの `versionName` と同名のタグ（例: `v0.9.0`）で GitHub Release を作成し、APK アセット（`escape-the-poket-release.apk`）を必ず追加します。
+
+### 変更履歴
+- **0.9.0** (`versionCode = 9`): 正式なバージョン付き GitHub Release（`v0.9.0`）を新規作成し、APK を追加。ローリングリリース `v0.1.0-latest` も同時に更新。
+- **0.8.0** (`versionCode = 8`): JavaSteam (`in.dragonbra:javasteam:1.8.0`) 導入ビルドの失敗を修正（Kotlin 2.2.21 への統一、存在しない `zstd-jni` の `@aar` 依存の修正、署名 jar の `META-INF` 重複回避）。Steam CM 接続による BuildID / Depot 情報取得までを実装。
