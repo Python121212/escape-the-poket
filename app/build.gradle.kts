@@ -27,8 +27,8 @@ android {
         applicationId = "com.escapethepoket.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.10.5"
+        versionCode = 16
+        versionName = "0.11.0"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a"))
@@ -110,6 +110,11 @@ dependencies {
     // the plain jar's natives are never packaged into lib/. 1.5.6-9 had no AAR (that was a build
     // failure cause); 1.5.7-12 ships an AAR without a minimum compileSdk constraint.
     implementation("in.dragonbra:javasteam:1.8.0")
+    // Declared explicitly (same version JavaSteam 1.8.0 uses) so okhttp3.Dns /
+    // OkHttpClient are visible at compile time for the DoH resolver in SteamHttp.kt.
+    // SteamPipe CDN hostnames sometimes fail to resolve via carrier DNS on-device
+    // (EAI_NODATA); DohDns routes lookups over HTTPS (Google/Cloudflare DoH) instead.
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     // JavaSteam's CryptoHelper on Android first looks for this Spongy Castle provider
     // (org.spongycastle.jce.provider.BouncyCastleProvider) and falls back to the platform
     // Bouncy Castle, whose registration fails on some Android versions. Bundling Spongy

@@ -15,6 +15,7 @@ import `in`.dragonbra.javasteam.steam.handlers.steamuser.LogOnDetails
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallback
 import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
+import `in`.dragonbra.javasteam.steam.steamclient.configuration.SteamConfiguration
 import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback
@@ -36,6 +37,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -144,7 +146,7 @@ class SteamContentDownloader(
             )
         }
 
-        val steamClient = SteamClient()
+        val steamClient = SteamClient(SteamHttp.newConfiguration())
         val manager = CallbackManager(steamClient)
         val steamUser = steamClient.getHandler(SteamUser::class.java)
         val steamApps = steamClient.getHandler(SteamApps::class.java)
@@ -271,7 +273,7 @@ class SteamContentDownloader(
         }
         val sessionScope: CoroutineScope = this
 
-        val steamClient = SteamClient()
+        val steamClient = SteamClient(SteamHttp.newConfiguration())
         val manager = CallbackManager(steamClient)
         val steamUser = steamClient.getHandler(SteamUser::class.java)
         val steamApps = steamClient.getHandler(SteamApps::class.java)
@@ -365,39 +367,38 @@ class SteamContentDownloader(
             onProgress(0.12f, "Steam CM にログオンしました。CDN サーバーを取得中...")
 
             // --- CDN server list -------------------------------------------------
+            val cellIdForServers: Int? = steamClient.configuration.cellID.takeIf { it > 0 }
             val allServers = withTimeoutOrNull(30_000L) {
                 steamContentHandler.getServersForSteamPipe(
-                    cellId = null,
+                    cellId = cellIdForServers,
                     maxNumServers = 25,
                     parentScope = sessionScope
                 ).await()
             } ?: emptyList()
             val proxyServer = allServers.firstOrNull { it.useAsProxy }
-            var servers = allServers
-                .filter { server ->
-                    (server.allowedAppIds.isEmpty() || appId in server.allowedAppIds) &&
-                        (server.type == "SteamCache" || server.type == "CDN")
-                }
-                .sortedBy { it.weightedLoad }
-            if (servers.isEmpty()) {
-                servers = allServers.sortedBy { it.weightedLoad }
-            }
-            if (servers.isEmpty()) {
-                return@withContext Result.failure(
-                    IllegalStateException("Steam CDN サーバーを取得できませんでした。")
-                )
-            }
             fun hostOf(server: Server): String = server.host ?: server.vHost ?: ""
 
-            // Deduplicate CDN entries that point at the same host. Some SteamPipe
-            // hosts (e.g. "alibaba.cdn.steampipe.steamcontent.com") no longer
-            // resolve in DNS; without dedupe + blacklisting they waste retries.
-            val dedupedServers = servers
-                .filter { hostOf(it).isNotBlank() }
-                .distinctBy { hostOf(it) }
+            // Filter to usable SteamPipe servers and deduplicate entries that
+            // point at the same host (dead hosts must not waste retry attempts).
+            fun buildServerPool(all: List<Server>): List<Server> {
+                var filtered = all
+                    .filter { server ->
+                        (server.allowedAppIds.isEmpty() || appId in server.allowedAppIds) &&
+                            (server.type == "SteamCache" || server.type == "CDN")
+                    }
+                    .sortedBy { it.weightedLoad }
+                if (filtered.isEmpty()) {
+                    filtered = all.sortedBy { it.weightedLoad }
+                }
+                return filtered
+                    .filter { hostOf(it).isNotBlank() }
+                    .distinctBy { hostOf(it) }
+            }
+
+            var dedupedServers = buildServerPool(allServers)
             if (dedupedServers.isEmpty()) {
                 return@withContext Result.failure(
-                    IllegalStateException("利用可能な Steam CDN サーバーがありませんでした。")
+                    IllegalStateException("Steam CDN サーバーを取得できませんでした。")
                 )
             }
 
@@ -439,6 +440,38 @@ class SteamContentDownloader(
 
             // Chunk retry budget: enough attempts to walk past dead CDN hosts.
             val chunkMaxTries = maxOf(12, dedupedServers.size * 2)
+
+            // If every server in the current pool is dead/overloaded, refetch
+            // the SteamPipe server list (at most once a minute) and retry with
+            // a fresh pool instead of failing the whole download.
+            val serverRefreshMutex = Mutex()
+            val lastServerRefreshAt = AtomicLong(0)
+            suspend fun refreshServerPoolIfStale() {
+                if (System.currentTimeMillis() - lastServerRefreshAt.get() < 60_000L) return
+                if (!serverRefreshMutex.tryLock()) return
+                try {
+                    if (System.currentTimeMillis() - lastServerRefreshAt.get() < 60_000L) return
+                    val fresh = withTimeoutOrNull(30_000L) {
+                        steamContentHandler.getServersForSteamPipe(
+                            cellId = cellIdForServers,
+                            maxNumServers = 25,
+                            parentScope = sessionScope
+                        ).await()
+                    } ?: return
+                    val rebuilt = buildServerPool(fresh)
+                    if (rebuilt.isNotEmpty()) {
+                        dedupedServers = rebuilt
+                        badHosts.clear()
+                        lastServerRefreshAt.set(System.currentTimeMillis())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep the current pool; chunk retries continue with it.
+                } finally {
+                    serverRefreshMutex.unlock()
+                }
+            }
 
             val authTokenCache = ConcurrentHashMap<Pair<Int, String>, String>()
             suspend fun fetchCdnAuthToken(depotId: Int, server: Server): String? {
@@ -780,6 +813,7 @@ class SteamContentDownloader(
                                             var downloadedBytes = 0
                                             var chunkError: Throwable? = null
                                             var tries = 0
+                                            var refreshedForChunk = false
                                             while (downloadedBytes <= 0 && tries < chunkMaxTries) {
                                                 ensureActive()
                                                 val server = nextServer()
@@ -827,6 +861,12 @@ class SteamContentDownloader(
                                                     if (isDnsFailure(e)) markBadHost(server)
                                                 }
                                                 tries++
+                                                if (downloadedBytes <= 0 && tries >= chunkMaxTries && !refreshedForChunk) {
+                                                    // Whole pool may be dead: refresh it once and retry.
+                                                    refreshedForChunk = true
+                                                    refreshServerPoolIfStale()
+                                                    tries = 0
+                                                }
                                             }
                                             if (downloadedBytes <= 0) {
                                                 throw IllegalStateException(

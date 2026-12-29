@@ -1,14 +1,19 @@
 package com.escapethepoket.launcher
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,6 +41,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +58,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,7 +97,6 @@ private fun EscapeThePoketApp() {
     val scope = rememberCoroutineScope()
     val runtimeManager = remember { RuntimeManager(context) }
     val steamAuthManager = remember { SteamAuthManager(context) }
-    val steamContentDownloader = remember { SteamContentDownloader(context.applicationContext) }
 
     var options by remember { mutableStateOf(LaunchOptions()) }
     var selectedTab by remember { mutableStateOf(ConfigTab.ENGINE) }
@@ -104,8 +110,56 @@ private fun EscapeThePoketApp() {
     var showNotOwnedDialog by remember { mutableStateOf(false) }
     var showDownloadInfoDialog by remember { mutableStateOf(false) }
     var depotSummaryText by remember { mutableStateOf("") }
-    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    val downloadState by DownloadService.state.collectAsState()
+    var handledFinishedAtMs by remember { mutableStateOf(0L) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Denied is fine too: the download still runs, notifications just stay hidden. */ }
     val freeStorageGb = remember(runtimeStatus) { runtimeManager.getFreeStorageGb() }
+
+    // Reflect the background download service's progress/result in the UI.
+    LaunchedEffect(downloadState) {
+        when (val current = downloadState) {
+            is DownloadState.Running -> {
+                runtimeStatus = runtimeStatus.copy(
+                    state = RuntimeStepState.INSTALLING,
+                    progress = current.progress,
+                    message = current.message
+                )
+            }
+            is DownloadState.Finished -> {
+                if (current.finishedAtMs > handledFinishedAtMs) {
+                    handledFinishedAtMs = current.finishedAtMs
+                    when {
+                        current.cancelled -> {
+                            runtimeStatus = runtimeManager.getStatus().copy(
+                                message = "ダウンロードをキャンセルしました（再実行で再開できます）"
+                            )
+                        }
+                        current.success -> {
+                            depotSummaryText = current.summaryOrError
+                            runtimeManager.markRuntimeReady()
+                            runtimeStatus = runtimeManager.getStatus().copy(
+                                message = "ダウンロード完了 (BuildID: ${current.buildId})"
+                            )
+                            showDownloadInfoDialog = true
+                        }
+                        else -> {
+                            runtimeManager.markRuntimeReady()
+                            depotSummaryText = "ダウンロードエラー: ${current.summaryOrError}\n" +
+                                "途中まで保存されたデータは、再実行時に検証して不足分だけ再開します。"
+                            runtimeStatus = runtimeManager.getStatus().copy(
+                                message = "ダウンロードでエラーが発生しました（再実行で再開可能）"
+                            )
+                            showDownloadInfoDialog = true
+                        }
+                    }
+                    DownloadService.clearFinished()
+                }
+            }
+            DownloadState.Idle -> Unit
+        }
+    }
 
     val outputText = remember(options, selectedTab) {
         when (selectedTab) {
@@ -130,7 +184,7 @@ private fun EscapeThePoketApp() {
                         ) +
                         "保存先:\n${runtimeManager.getGameDirPath()}\n\n" +
                         (if (depotSummaryText.isNotBlank()) "取得・ダウンロード情報:\n$depotSummaryText\n\n" else "") +
-                        "※ダウンロード中はアプリを開いたままにしてください。途中で中断しても、再実行すると検証して不足分だけ再開します。"
+                        "※ダウンロードはバックグラウンドで継続できます。完了・エラー時は通知します。アプリを最近使った項目から消すと停止します。途中まで保存されたデータは、再実行時に検証して不足分だけ再開します。"
                 )
             },
             confirmButton = {
@@ -465,6 +519,7 @@ private fun EscapeThePoketApp() {
                     }
 
                     OutlinedButton(
+                        enabled = downloadState !is DownloadState.Running,
                         onClick = {
                             if (steamSession.state != SteamAuthState.LOGGED_IN) {
                                 Toast.makeText(
@@ -474,10 +529,18 @@ private fun EscapeThePoketApp() {
                                 ).show()
                                 return@OutlinedButton
                             }
-                            if (downloadJob?.isActive == true) {
+                            if (downloadState is DownloadState.Running) {
                                 return@OutlinedButton
                             }
-                            downloadJob = scope.launch {
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            scope.launch {
                               try {
                                 runtimeStatus = runtimeStatus.copy(
                                     state = RuntimeStepState.INSTALLING,
@@ -487,44 +550,22 @@ private fun EscapeThePoketApp() {
                                 val result = steamAuthManager.checkGameOwnership()
                                 result.onSuccess { owned ->
                                     if (owned) {
-                                        runtimeStatus = runtimeStatus.copy(
-                                            progress = 0.3f,
-                                            message = "所有を確認！Steam からゲームデータをダウンロード中..."
-                                        )
                                         runtimeManager.prepareGameDownload(
                                             steamId = steamSession.steamId,
                                             accountName = steamSession.accountName,
                                             options = options
                                         )
-                                        val depotResult = steamContentDownloader.downloadApp(
-                                            appId = OptimizationGenerator.STEAM_APP_ID.toInt(),
-                                            username = steamSession.accountName,
-                                            refreshToken = steamAuthManager.getRefreshToken(),
-                                            targetDir = java.io.File(runtimeManager.getGameDirPath()),
-                                            onProgress = { progress, msg ->
-                                                runtimeStatus = runtimeStatus.copy(
-                                                    state = RuntimeStepState.INSTALLING,
-                                                    progress = progress,
-                                                    message = msg
-                                                )
-                                            }
+                                        runtimeStatus = runtimeStatus.copy(
+                                            state = RuntimeStepState.INSTALLING,
+                                            progress = 0.3f,
+                                            message = "所有を確認！バックグラウンドでダウンロードを開始します..."
                                         )
-                                        depotResult.onSuccess { info ->
-                                            depotSummaryText = info.summary
-                                            runtimeManager.markRuntimeReady()
-                                            runtimeStatus = runtimeManager.getStatus().copy(
-                                                message = "ダウンロード完了 (BuildID: ${info.buildId})"
-                                            )
-                                            showDownloadInfoDialog = true
-                                        }.onFailure { err ->
-                                            runtimeManager.markRuntimeReady()
-                                            depotSummaryText = "ダウンロードエラー: ${err.message}\n" +
-                                                "途中まで保存されたデータは、再実行時に検証して不足分だけ再開します。"
-                                            runtimeStatus = runtimeManager.getStatus().copy(
-                                                message = "ダウンロードでエラーが発生しました（再実行で再開可能）"
-                                            )
-                                            showDownloadInfoDialog = true
-                                        }
+                                        DownloadService.start(context)
+                                        Toast.makeText(
+                                            context,
+                                            "バックグラウンドでダウンロードを開始しました",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     } else {
                                         runtimeStatus = runtimeManager.getStatus()
                                         showNotOwnedDialog = true
@@ -538,12 +579,7 @@ private fun EscapeThePoketApp() {
                                     ).show()
                                 }
                               } catch (e: CancellationException) {
-                                runtimeStatus = runtimeManager.getStatus().copy(
-                                    message = "ダウンロードをキャンセルしました（再実行で再開できます）"
-                                )
                                 throw e
-                              } finally {
-                                downloadJob = null
                               }
                             }
                         },
@@ -553,13 +589,18 @@ private fun EscapeThePoketApp() {
                     }
                 }
 
-                if (downloadJob?.isActive == true) {
+                if (downloadState is DownloadState.Running) {
                     OutlinedButton(
-                        onClick = { downloadJob?.cancel() },
+                        onClick = { DownloadService.stop(context) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("ダウンロードをキャンセル")
                     }
+                    Text(
+                        text = "バックグラウンドでダウンロード中です。完了・エラー時は通知します（アプリを最近使った項目から消すと停止します）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFBDB69B)
+                    )
                 }
             }
         }
