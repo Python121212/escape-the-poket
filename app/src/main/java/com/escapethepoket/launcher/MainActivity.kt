@@ -597,7 +597,7 @@ private fun EscapeThePoketApp() {
                         Text("ダウンロードをキャンセル")
                     }
                     Text(
-                        text = "バックグラウンドでダウンロード中です。完了・エラー時は通知します（アプリを最近使った項目から消すと停止します）。",
+                        text = "バックグラウンドでダウンロード中です。完了・エラー時は通知します（アプリを最近使った項目から消すと停止します）。充電しながらのダウンロードを推奨します。",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFBDB69B)
                     )
