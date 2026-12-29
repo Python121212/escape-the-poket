@@ -102,6 +102,7 @@ private fun EscapeThePoketApp() {
     var showNotOwnedDialog by remember { mutableStateOf(false) }
     var showDownloadInfoDialog by remember { mutableStateOf(false) }
     var depotSummaryText by remember { mutableStateOf("") }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
     val freeStorageGb = remember(runtimeStatus) { runtimeManager.getFreeStorageGb() }
 
     val outputText = remember(options, selectedTab) {
@@ -116,7 +117,7 @@ private fun EscapeThePoketApp() {
         val hasEnoughSpace = freeStorageGb >= 26.0
         AlertDialog(
             onDismissRequest = { showDownloadInfoDialog = false },
-            title = { Text("ダウンロード準備（AppID: 1943950）") },
+            title = { Text("ダウンロード結果（AppID: 1943950）") },
             text = {
                 Text(
                     "Steam ライブラリで『Escape the Backrooms』の所有を確認しました。\n\n" +
@@ -471,7 +472,11 @@ private fun EscapeThePoketApp() {
                                 ).show()
                                 return@OutlinedButton
                             }
-                            scope.launch {
+                            if (downloadJob?.isActive == true) {
+                                return@OutlinedButton
+                            }
+                            downloadJob = scope.launch {
+                              try {
                                 runtimeStatus = runtimeStatus.copy(
                                     state = RuntimeStepState.INSTALLING,
                                     progress = 0.25f,
@@ -481,15 +486,15 @@ private fun EscapeThePoketApp() {
                                 result.onSuccess { owned ->
                                     if (owned) {
                                         runtimeStatus = runtimeStatus.copy(
-                                            progress = 0.5f,
-                                            message = "所有を確認！Steam CM から Depot 情報を取得中..."
+                                            progress = 0.3f,
+                                            message = "所有を確認！Steam からゲームデータをダウンロード中..."
                                         )
                                         runtimeManager.prepareGameDownload(
                                             steamId = steamSession.steamId,
                                             accountName = steamSession.accountName,
                                             options = options
                                         )
-                                        val depotResult = steamContentDownloader.fetchAppDepotInfo(
+                                        val depotResult = steamContentDownloader.downloadApp(
                                             appId = OptimizationGenerator.STEAM_APP_ID.toInt(),
                                             username = steamSession.accountName,
                                             refreshToken = steamAuthManager.getRefreshToken(),
@@ -506,14 +511,15 @@ private fun EscapeThePoketApp() {
                                             depotSummaryText = info.summary
                                             runtimeManager.markRuntimeReady()
                                             runtimeStatus = runtimeManager.getStatus().copy(
-                                                message = "Depot 情報取得済み (BuildID: ${info.buildId})"
+                                                message = "ダウンロード完了 (BuildID: ${info.buildId})"
                                             )
                                             showDownloadInfoDialog = true
                                         }.onFailure { err ->
                                             runtimeManager.markRuntimeReady()
-                                            depotSummaryText = "CM 接続エラー: ${err.message}"
+                                            depotSummaryText = "ダウンロードエラー: ${err.message}\n" +
+                                                "途中まで保存されたデータは、再実行時に検証して不足分だけ再開します。"
                                             runtimeStatus = runtimeManager.getStatus().copy(
-                                                message = "所有確認済み（CM 取得でエラー）"
+                                                message = "ダウンロードでエラーが発生しました（再実行で再開可能）"
                                             )
                                             showDownloadInfoDialog = true
                                         }
@@ -529,11 +535,28 @@ private fun EscapeThePoketApp() {
                                         Toast.LENGTH_LONG
                                     ).show()
                                 }
+                              } catch (e: CancellationException) {
+                                runtimeStatus = runtimeManager.getStatus().copy(
+                                    message = "ダウンロードをキャンセルしました（再実行で再開できます）"
+                                )
+                                throw e
+                              } finally {
+                                downloadJob = null
+                              }
                             }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("ダウンロード")
+                    }
+                }
+
+                if (downloadJob?.isActive == true) {
+                    OutlinedButton(
+                        onClick = { downloadJob?.cancel() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ダウンロードをキャンセル")
                     }
                 }
             }
