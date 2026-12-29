@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build-and-release:
@@ -37,7 +38,29 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon 2>&1 | tee build.log
+
+      - name: Publish build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f build.log ]; then
+            tail -n 300 build.log | tail -c 48000 > build-tail.txt
+          else
+            echo "build.log not found" > build-tail.txt
+          fi
+          TITLE="Build failure ${{ github.run_id }} (${{ github.sha }})"
+          {
+            echo "Automated build log for run ${{ github.run_id }} (commit ${{ github.sha }})."
+            echo ""
+            echo '```'
+            cat build-tail.txt
+            echo '```'
+          } > issue-body.txt
+          gh issue create --title "$TITLE" --body-file issue-body.txt || true
 
       - name: Prepare APK artifact
         run: |
