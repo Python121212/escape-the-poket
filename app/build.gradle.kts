@@ -27,17 +27,22 @@ android {
         applicationId = "com.escapethepoket.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
     }
 
     packaging {
         resources {
             excludes += setOf(
                 "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/MANIFEST.MF",
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
-                "META-INF/NOTICE*"
+                "META-INF/NOTICE*",
+                "META-INF/*.SF",
+                "META-INF/*.DSA",
+                "META-INF/*.RSA",
+                "META-INF/INDEX.LIST"
             )
         }
     }
@@ -93,8 +98,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
     // Steam CM / Content / Depot downloader stack (same core library family as GameNative)
+    // NOTE: JavaSteam 1.8.0 is built with Kotlin 2.2.21, so the Kotlin plugin above is pinned to 2.2.21.
+    // Bouncy Castle is intentionally NOT bundled: JavaSteam loads a JCE provider via reflection,
+    // and Android already ships a Bouncy Castle provider in the platform.
+    // zstd-jni is published as a plain jar only (there is no .aar artifact on Maven Central).
     implementation("in.dragonbra:javasteam:1.8.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
-    implementation("org.tukaani:xz:1.10")
-    implementation("com.github.luben:zstd-jni:1.5.6-9@aar")
+    implementation("org.tukaani:xz:1.11")
+    implementation("com.github.luben:zstd-jni:1.5.7-6")
 }

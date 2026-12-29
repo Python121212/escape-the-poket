@@ -69,10 +69,10 @@ class SteamContentDownloader {
                 )
                 running = false
                 steamClient.disconnect()
-                return@subscribe
+            } else {
+                onProgress(0.55f, "Steam CM ログオン成功。AppID: $appId の Depot / Manifest 情報を取得中...")
+                steamApps?.picsGetProductInfo(PICSRequest(appId), null)
             }
-            onProgress(0.55f, "Steam CM ログオン成功。AppID: $appId の Depot / Manifest 情報を取得中...")
-            steamApps?.picsGetProductInfo(PICSRequest(appId), null)
         }
 
         manager.subscribe(PICSProductInfoCallback::class.java) { callback ->
@@ -82,14 +82,15 @@ class SteamContentDownloader {
                     IllegalStateException("AppID: $appId の ProductInfo を取得できませんでした。")
                 )
             } else {
-                val depotsNode = appInfo.keyValues.get("depots")
-                val branchesNode = depotsNode?.get("branches")
-                val publicBranch = branchesNode?.get("public")
-                val buildId = publicBranch?.get("buildid")?.value ?: "unknown"
-                val depotIds = depotsNode?.children
-                    ?.mapNotNull { it.name }
-                    ?.filter { it.all { ch -> ch.isDigit() } }
-                    .orEmpty()
+                // KeyValue.get() never returns null in JavaSteam 1.8.0:
+                // a missing key yields the empty KeyValue.INVALID sentinel (name/value == null).
+                val depotsNode = appInfo.keyValues["depots"]
+                val branchesNode = depotsNode["branches"]
+                val publicBranch = branchesNode["public"]
+                val buildId = publicBranch["buildid"].value?.takeIf { it.isNotBlank() } ?: "unknown"
+                val depotIds = depotsNode.children
+                    .mapNotNull { it.name }
+                    .filter { it.isNotEmpty() && it.all { ch -> ch.isDigit() } }
 
                 targetDir.mkdirs()
                 val infoFile = File(targetDir, "depot_info_$appId.txt")
