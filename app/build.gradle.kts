@@ -101,8 +101,11 @@ dependencies {
     // NOTE: JavaSteam 1.8.0 is built with Kotlin 2.2.21, so the Kotlin plugin above is pinned to 2.2.21.
     // Bouncy Castle is intentionally NOT bundled: JavaSteam loads a JCE provider via reflection,
     // and Android already ships a Bouncy Castle provider in the platform.
-    // zstd-jni is published as a plain jar only (there is no .aar artifact on Maven Central).
+    // Steam depot chunks/manifests are Zstd-compressed. On Android the native library must come
+    // from the AAR (jniLibs) so System.loadLibrary("zstd-jni-<version>") finds it in the APK;
+    // the plain jar's natives are never packaged into lib/. 1.5.6-9 had no AAR (that was a build
+    // failure cause); 1.5.7-12 ships an AAR without a minimum compileSdk constraint.
     implementation("in.dragonbra:javasteam:1.8.0")
     implementation("org.tukaani:xz:1.11")
-    implementation("com.github.luben:zstd-jni:1.5.7-6")
+    implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
 }
